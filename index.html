@@ -865,17 +865,28 @@ function groupSeries(gen,n){
 }
 
 /* ---------- Blatt „Netz jetzt“ ---------- */
+/* Eigenes Land: aus dem Standort (falls schon ermittelt), sonst Mein Ort, sonst Kartenmitte; nächster Landesmittelpunkt */
+let myPos=null;
+function homeCountry(){
+  const c=map.getCenter(),p=myPos||(state.place?[state.place.lat,state.place.lon]:[c.lat,c.lng]);
+  let best=null,bd=1e12;for(const[k,v]of Object.entries(CTRY)){const d=dist(p,[v[1],v[2]]);if(d<bd){bd=d;best=k;}}
+  return best;
+}
+try{navigator.permissions&&navigator.permissions.query({name:'geolocation'}).then(r=>{if(r.state==='granted')navigator.geolocation.getCurrentPosition(p=>{myPos=[p.coords.latitude,p.coords.longitude];});}).catch(()=>{});}catch(e){}
 function renderGrid(){
   $('shTitle').textContent='Netz jetzt';
   const body=$('shBody');body.replaceChildren();
   const L_=state.live;
-  const avail=['DE',...Object.keys((L_&&L_.eu&&L_.eu.c)||{}).filter(c=>c!=='DE')].filter((c,i,a)=>a.indexOf(c)===i&&CTRY[c]);
-  if(!avail.includes(state.ctry))state.ctry='DE';
+  const avail=new Set(['DE',...Object.keys((L_&&L_.eu&&L_.eu.c)||{})].filter(c=>CTRY[c]));
+  if(!state.ctryPicked){state.ctryPicked=true;const h=homeCountry();if(h&&avail.has(h))state.ctry=h;}
+  if(!avail.has(state.ctry))state.ctry='DE';
+  /* Alle europäischen Länder alphabetisch; ohne Daten ausgegraut und nicht wählbar */
   const row=el('div','ctry'),sel=el('select','field');sel.setAttribute('aria-label','Land wählen');
-  for(const c of avail.sort((a,b)=>CTRY[a][0].localeCompare(CTRY[b][0],'de'))){const o=el('option',null,CTRY[c][0]);o.value=c;o.selected=c===state.ctry;sel.appendChild(o);}
+  for(const c of Object.keys(CTRY).sort((a,b)=>CTRY[a][0].localeCompare(CTRY[b][0],'de'))){
+    const o=el('option',null,CTRY[c][0]+(avail.has(c)?'':' – keine Daten'));o.value=c;o.disabled=!avail.has(c);o.selected=c===state.ctry;sel.appendChild(o);}
   sel.onchange=()=>{state.ctry=sel.value;store.set('ctry',state.ctry);renderGrid();};
   row.appendChild(sel);body.appendChild(row);
-  if(avail.length===1)body.appendChild(el('p','hint','Andere Länder erscheinen, sobald der ENTSO-E-Zugang eingerichtet ist.'));
+  if(avail.size===1)body.appendChild(el('p','hint','Andere Länder erscheinen, sobald der ENTSO-E-Zugang eingerichtet ist.'));
   const cc=state.ctry,d=countryData(cc);
   if(!L_){body.appendChild(el('p','hint',state.liveErr?'Live-Daten gerade nicht erreichbar.':'Lade …'));return;}
   if(d){
@@ -1324,6 +1335,7 @@ function locate(cb){
     ()=>setStatus('Standort nicht verfügbar. Freigabe im Browser prüfen (nur über https).',true),{enableHighAccuracy:true,timeout:10000});
 }
 $('locBtn').onclick=()=>locate(ll=>{
+  myPos=ll;
   if(meMarker)meMarker.setLatLng(ll);else meMarker=L.marker(ll,{icon:L.divIcon({className:'',html:'<span class="me"></span>',iconSize:[0,0]}),interactive:false,pane:'top'}).addTo(map);
   map.setView(ll,Math.max(map.getZoom(),10));
 });
