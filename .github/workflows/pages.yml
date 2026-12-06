@@ -1,0 +1,78 @@
+name: Seite bauen und veröffentlichen
+
+# Bei jedem Push auf main und alle 15 Minuten:
+#  - Kraftwerke und Stromnetz aus dem Zwischenspeicher (gebaut von „Kraftwerke und Netz aktualisieren“, täglich)
+#  - Live-Schnappschuss von Energy-Charts (Strommix, Last, Grenzflüsse, Preis, Frequenz)
+#  - optional Erzeugung je Kraftwerksblock von ENTSO-E (Secret ENTSOE_TOKEN)
+#  - alles auf GitHub Pages veröffentlichen
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build-deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Kraftwerke und Netz aus dem Zwischenspeicher
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            _plants
+            _grid
+          key: data-none
+          restore-keys: data-
+
+      - name: Erster Lauf ohne Zwischenspeicher – Kraftwerke direkt bauen
+        if: hashFiles('_plants/big.json') == ''
+        continue-on-error: true
+        run: node tools/build-plants.mjs "" _plants
+
+      - name: Live-Daten (Energy-Charts, optional ENTSO-E)
+        continue-on-error: true
+        env:
+          ENTSOE_TOKEN: ${{ secrets.ENTSOE_TOKEN }}
+          PAGES_URL: https://squaredp.github.io/stromradar/
+        run: node tools/live.mjs _live.json _units.json _plants/link.json
+
+      - name: Seite zusammenstellen
+        run: |
+          mkdir -p _site/data
+          cp -r index.html CHANGELOG.md README.md LICENSE vendor _site/
+          cp favicon.svg favicon-32.png icon-512.png apple-touch-icon.png _site/
+          if [ -d _plants ]; then cp -r _plants _site/data/plants; fi
+          if [ -d _grid ]; then mkdir -p _site/data/grid && cp -r _grid/e _grid/h _grid/overview.json _grid/meta.json _site/data/grid/ 2>/dev/null || true; fi
+          if [ -s _live.json ]; then cp _live.json _site/data/live.json; else echo '{"err":{"all":"Keine Live-Daten"}}' > _site/data/live.json; fi
+          if [ -s _units.json ]; then cp _units.json _site/data/units.json; else echo '{"u":{},"link":{}}' > _site/data/units.json; fi
+          du -sh _site/data/* || true
+
+      - id: pages
+        uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - id: deploy
+        uses: actions/deploy-pages@v4
